@@ -1,0 +1,28 @@
+# Internal / development
+.to-be-deleted/
+claude-tasks/
+.claude/
+CLAUDE.md
+
+# Python artifacts
+__pycache__/
+*.pyc
+*.pyo
+
+# Backup and temp files
+*.bak
+*.orig
+*.tmp
+*~
+
+# Screenshots (may contain sensitive paths/data)
+Screenshot*.png
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+docs/

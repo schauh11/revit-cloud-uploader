@@ -1,0 +1,6 @@
+{
+  "name": "Revit Cloud Uploader",
+  "description": "Batch upload local Revit models to Autodesk Construction Cloud via SaveAsCloudModel.",
+  "author": "Sanjay Chauhan",
+  "url": "https://github.com/schauh11/revit-cloud-uploader"
+}
