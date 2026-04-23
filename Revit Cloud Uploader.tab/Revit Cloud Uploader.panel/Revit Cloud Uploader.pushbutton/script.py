@@ -76,7 +76,8 @@ from Autodesk.Revit.Exceptions import (
 # --------------------------------------------------------------------------
 # pyRevit host access
 # --------------------------------------------------------------------------
-app   = __revit__.Application
+uiapp = __revit__
+app   = uiapp.Application
 
 
 # ==========================================================================
@@ -101,7 +102,10 @@ class ModelItem(object):
         self.is_checked = True
         self.is_enabled = True   # False for already-cloud or missing files
         self.revit_version = self._detect_version()
+        self.size_mb = 0.0
+        self.size_display = ""
         self._check_file()
+        self._detect_size()
 
     def _detect_version(self):
         """Read Revit version from file header (fast, no document open)."""
@@ -111,6 +115,20 @@ class ModelItem(object):
             return match.group() if match else "?"
         except Exception:
             return "?"
+
+    def _detect_size(self):
+        """Get file size in MB for display."""
+        try:
+            if File.Exists(self.full_path):
+                size_bytes = os.path.getsize(self.full_path)
+                self.size_mb = float(size_bytes) / (1024.0 * 1024.0)
+                if self.size_mb >= 1.0:
+                    self.size_display = "{:.0f} MB".format(self.size_mb)
+                else:
+                    self.size_display = "<1 MB"
+        except Exception:
+            self.size_mb = 0.0
+            self.size_display = ""
 
     def _shorten(self, path, max_len=35):
         """Abbreviate long paths for display."""
@@ -202,10 +220,18 @@ class CloudUploaderWindowV2(forms.WPFWindow):
         self._memory_warning_issued = False
         self._max_files_before_warning = 15
         self._max_memory_gb = 8.0
-        self._saved_targets = []
+        self._ui_state = "setup"
+        self._hub_data = {}
+        self._saved_hubs = []
+        self._touched_fields = set()
         self.Closing += self._on_window_closing
-        self._populate_targets_combo()
-        self._update_run_button()
+        # Detect initial state
+        hubs = self._load_hubs()
+        if hubs.get('hubs', []):
+            self._populate_hub_combo()
+            self._set_ui_state("ready")
+        else:
+            self._set_ui_state("setup")
 
     def _on_window_closing(self, sender, args):
         """Prevent close during batch; clean up resources otherwise."""
@@ -350,162 +376,212 @@ class CloudUploaderWindowV2(forms.WPFWindow):
         return False, None
 
     # ------------------------------------------------------------------
-    # SAVED TARGETS
+    # UI STATE MACHINE
     # ------------------------------------------------------------------
 
-    def _get_targets_path(self):
-        """Return path to saved targets JSON in %APPDATA%."""
+    def _set_ui_state(self, state):
+        """Toggle UI panels: setup, parsed, ready, ready_edit, running."""
+        self._ui_state = state
+        # Hide all destination panels
+        self.pnl_url_setup.Visibility = Windows.Visibility.Collapsed
+        self.pnl_parsed_confirm.Visibility = Windows.Visibility.Collapsed
+        self.pnl_dest_summary_ready.Visibility = Windows.Visibility.Collapsed
+        self.pnl_dest_edit_ready.Visibility = Windows.Visibility.Collapsed
+        self.lbl_dest_summary_running.Visibility = Windows.Visibility.Collapsed
+        self.pnl_save_buttons.Visibility = Windows.Visibility.Collapsed
+        # Show state-specific panel + configure shared ID fields
+        if state == "setup":
+            self.pnl_url_setup.Visibility = Windows.Visibility.Visible
+            self.exp_id_fields.IsExpanded = False
+            self.txt_account_id.IsEnabled = True
+            self.txt_project_id.IsEnabled = True
+            self.txt_folder_urn.IsEnabled = True
+        elif state == "parsed":
+            self.pnl_parsed_confirm.Visibility = Windows.Visibility.Visible
+            self.exp_id_fields.IsExpanded = True
+            self.pnl_save_buttons.Visibility = Windows.Visibility.Visible
+            self.txt_account_id.IsEnabled = True
+            self.txt_project_id.IsEnabled = True
+            self.txt_folder_urn.IsEnabled = True
+        elif state == "ready":
+            self.pnl_dest_summary_ready.Visibility = Windows.Visibility.Visible
+            self.exp_id_fields.IsExpanded = False
+            self.txt_account_id.IsEnabled = False
+            self.txt_project_id.IsEnabled = False
+            self.txt_folder_urn.IsEnabled = False
+            self._update_dest_summary_label()
+        elif state == "ready_edit":
+            self.pnl_dest_edit_ready.Visibility = Windows.Visibility.Visible
+            self.exp_id_fields.IsExpanded = True
+            self.txt_account_id.IsEnabled = True
+            self.txt_project_id.IsEnabled = True
+            self.txt_folder_urn.IsEnabled = True
+        elif state == "running":
+            self.lbl_dest_summary_running.Visibility = Windows.Visibility.Visible
+            self.exp_id_fields.IsExpanded = False
+            self.txt_account_id.IsEnabled = False
+            self.txt_project_id.IsEnabled = False
+            self.txt_folder_urn.IsEnabled = False
+        # Update button states
+        models_enabled = state in ("parsed", "ready", "ready_edit")
+        self.btn_add_files.IsEnabled = models_enabled
+        self.btn_add_folder.IsEnabled = models_enabled
+        self.btn_remove.IsEnabled = models_enabled
+        self.btn_clear.IsEnabled = models_enabled
+        self._update_run_button()
+
+    def _update_dest_summary_label(self):
+        """Build short 'Hub > Project > Folder' summary for ready state."""
+        try:
+            hub_name = ""
+            idx = self.cmb_hub.SelectedIndex
+            if idx >= 0 and idx < len(self._saved_hubs):
+                hub_name = self._saved_hubs[idx].get('name', '')
+            if not hub_name:
+                hub_name = self._account_id_text[:8] + "..." if self._account_id_text else "?"
+            proj = self._project_id_text
+            proj_display = proj[:8] + "..." if len(proj) > 12 else proj
+            folder = self._folder_urn_text
+            if ":" in folder:
+                folder_display = folder.rsplit(":", 1)[-1][:20]
+            else:
+                folder_display = folder[:20]
+            self.lbl_dest_summary_ready.Text = u"{} > {} > {}".format(
+                hub_name, proj_display, folder_display)
+        except Exception:
+            self.lbl_dest_summary_ready.Text = "Destination set"
+
+    def on_change_dest(self, sender, args):
+        """Switch from collapsed summary to expanded edit view."""
+        self._set_ui_state("ready_edit")
+
+    def _ids_are_valid(self):
+        """Quick check if all 3 IDs are valid."""
+        _, _, _, err = self._validate_ids()
+        return err is None
+
+    # ------------------------------------------------------------------
+    # SAVED HUBS
+    # ------------------------------------------------------------------
+
+    def _get_hubs_path(self):
+        """Return path to saved hubs JSON in %APPDATA%."""
         appdata = os.environ.get('APPDATA', '')
         if not appdata:
             appdata = os.path.expanduser('~')
-        return os.path.join(appdata, "CloudUploader", "saved_targets.json")
+        return os.path.join(appdata, "CloudUploader", "saved_hubs.json")
 
-    def _load_saved_targets(self):
-        """Load saved targets from disk. Returns (targets_list, last_used_name)."""
-        path = self._get_targets_path()
+    def _load_hubs(self):
+        """Load saved hubs. Returns data dict."""
+        path = self._get_hubs_path()
+        default = {'hubs': [], 'last_hub': '', 'last_project_id': '', 'last_folder_urn': ''}
         if not os.path.exists(path):
-            return [], None
+            return default
         try:
             with io.open(path, 'r', encoding='utf-8') as f:
-                data = json.loads(f.read())
-            targets = data.get('targets', [])
-            last_used = data.get('last_used', None)
-            return targets, last_used
+                return json.loads(f.read())
         except Exception:
-            return [], None
+            return default
 
-    def _save_targets_file(self, targets, last_used=None):
-        """Write saved targets list to disk."""
-        path = self._get_targets_path()
+    def _save_hubs(self, data):
+        """Write saved hubs to disk."""
+        path = self._get_hubs_path()
         try:
             dir_path = os.path.dirname(path)
             if not os.path.isdir(dir_path):
                 os.makedirs(dir_path)
-            data = {
-                'last_used': last_used,
-                'targets': targets
-            }
             with io.open(path, 'w', encoding='utf-8') as f:
                 f.write(json.dumps(data, indent=2, ensure_ascii=False))
         except Exception as ex:
-            self._log("WARNING: could not save targets: {}".format(str(ex)), level="error")
+            self._log("WARNING: could not save hubs: {}".format(str(ex)), level="error")
 
-    def _populate_targets_combo(self):
-        """Fill the saved targets ComboBox and select last_used."""
-        targets, last_used = self._load_saved_targets()
-        self._saved_targets = targets
+    def _populate_hub_combo(self):
+        """Fill Hub dropdown from saved hubs, select last used."""
+        data = self._load_hubs()
+        self._hub_data = data
+        self._saved_hubs = data.get('hubs', [])
+        self.cmb_hub.Items.Clear()
+        last_hub = data.get('last_hub', '')
+        selected_idx = -1
+        for i, hub in enumerate(self._saved_hubs):
+            self.cmb_hub.Items.Add(hub.get('name', 'Unknown'))
+            if hub.get('name', '') == last_hub:
+                selected_idx = i
+        if self._saved_hubs:
+            self.cmb_hub.SelectedIndex = max(selected_idx, 0)
 
-        self.cmb_targets.Items.Clear()
-        self.cmb_targets.Items.Add("-- Select saved target --")
-
-        selected_idx = 0
-        for i, t in enumerate(targets):
-            name = t.get('name', 'Unnamed')
-            self.cmb_targets.Items.Add(name)
-            if last_used and name == last_used:
-                selected_idx = i + 1  # +1 for placeholder item
-
-        self.cmb_targets.SelectedIndex = selected_idx
-
-        # Auto-fill IDs if a real target is selected
-        if selected_idx > 0 and selected_idx <= len(targets):
-            target = targets[selected_idx - 1]
-            self.txt_account_id.Text = target.get('account_id', '')
-            self.txt_project_id.Text = target.get('project_id', '')
-            self.txt_folder_urn.Text = target.get('folder_urn', '')
-            self._update_run_button()
-
-        # Enable/disable delete button and toggle URL panel
-        self.btn_delete_target.IsEnabled = selected_idx > 0
-        if selected_idx > 0:
-            self.pnl_url_parsing.Visibility = Windows.Visibility.Collapsed
-        else:
-            self.pnl_url_parsing.Visibility = Windows.Visibility.Visible
-
-    def on_saved_target_selected(self, sender, args):
-        """Auto-fill IDs from selected saved target. Hide URL panel when target chosen."""
-        idx = self.cmb_targets.SelectedIndex
-        if idx <= 0 or idx > len(self._saved_targets):
-            self.btn_delete_target.IsEnabled = False
-            self.pnl_url_parsing.Visibility = Windows.Visibility.Visible
+    def on_hub_selected(self, sender, args):
+        """Hub changed - fill Account ID, restore last project/folder."""
+        idx = self.cmb_hub.SelectedIndex
+        if idx < 0 or idx >= len(self._saved_hubs):
             return
-
-        target = self._saved_targets[idx - 1]
-        self.txt_account_id.Text = target.get('account_id', '')
-        self.txt_project_id.Text = target.get('project_id', '')
-        self.txt_folder_urn.Text = target.get('folder_urn', '')
-        self.btn_delete_target.IsEnabled = True
-        self.pnl_url_parsing.Visibility = Windows.Visibility.Collapsed
+        hub = self._saved_hubs[idx]
+        self.txt_account_id.Text = hub.get('account_id', '')
+        # Restore last project/folder for this hub
+        data = self._hub_data
+        self.txt_project_id.Text = data.get('last_project_id', '')
+        self.txt_folder_urn.Text = data.get('last_folder_urn', '')
         self._update_run_button()
 
-    def on_save_target(self, sender, args):
-        """Save current IDs as a named target."""
-        _, _, _, err = self._validate_ids()
-        if err:
-            forms.alert("Fix ID errors before saving:\n{}".format(err),
-                        title="Cannot Save Target")
+    def on_save_hub(self, sender, args):
+        """Save current account as a named hub."""
+        acct_id = self._account_id_text
+        if not acct_id:
+            forms.alert("Account ID is required to save a hub.", title="Save Hub")
             return
-
-        name = forms.ask_for_string(
-            prompt="Name this target (e.g., 'Project Alpha - Models'):",
-            title="Save Target"
-        )
-        if not name or not name.strip():
+        hub_name = ""
+        try:
+            hub_name = self.txt_hub_name.Text.strip()
+        except Exception:
+            pass
+        if not hub_name:
+            hub_name = forms.ask_for_string(
+                prompt="Name this hub (e.g., company name):",
+                title="Save Hub"
+            )
+        if not hub_name or not hub_name.strip():
             return
-        name = name.strip()
-
-        targets, last_used = self._load_saved_targets()
-
-        new_target = {
-            'name': name,
-            'account_id': self._account_id_text,
-            'project_id': self._project_id_text,
-            'folder_urn': self._folder_urn_text
-        }
-
-        # Check for duplicate name - overwrite if exists
-        found = False
-        for i, t in enumerate(targets):
-            if t.get('name', '') == name:
-                targets[i] = new_target
-                found = True
+        hub_name = hub_name.strip()
+        data = self._load_hubs()
+        # Check duplicate
+        exists = False
+        for h in data.get('hubs', []):
+            if h.get('name', '') == hub_name:
+                h['account_id'] = acct_id
+                exists = True
                 break
-        if not found:
-            targets.append(new_target)
+        if not exists:
+            data.setdefault('hubs', []).append({
+                'name': hub_name,
+                'account_id': acct_id
+            })
+        data['last_hub'] = hub_name
+        data['last_project_id'] = self._project_id_text
+        data['last_folder_urn'] = self._folder_urn_text
+        self._save_hubs(data)
+        self._populate_hub_combo()
+        self._set_ui_state("ready")
+        self._log("Saved hub: '{}'".format(hub_name))
 
-        self._save_targets_file(targets, last_used=name)
-        self._populate_targets_combo()
-        self._log("Saved target: '{}'".format(name))
+    def on_skip_save(self, sender, args):
+        """Skip saving hub, go to READY state."""
+        self._set_ui_state("ready")
 
-    def on_delete_target(self, sender, args):
-        """Remove selected target from saved list."""
-        idx = self.cmb_targets.SelectedIndex
-        if idx <= 0 or idx > len(self._saved_targets):
-            return
+    def on_add_hub(self, sender, args):
+        """Switch back to SETUP state to add a new hub."""
+        self.txt_admin_url.Text = ""
+        self.txt_folder_url.Text = ""
+        self._set_ui_state("setup")
 
-        target_name = self._saved_targets[idx - 1].get('name', 'Unnamed')
-        confirm = forms.alert(
-            "Remove saved target '{}'?".format(target_name),
-            title="Delete Target",
-            ok=False,
-            yes=True,
-            no=True
-        )
-        if not confirm:
-            return
-
-        targets, last_used = self._load_saved_targets()
-        targets = [t for t in targets if t.get('name', '') != target_name]
-
-        new_last = last_used if last_used != target_name else None
-        self._save_targets_file(targets, last_used=new_last)
-        self._populate_targets_combo()
-        self._log("Removed target: '{}'".format(target_name))
-
-    def _update_last_used(self, name):
-        """Update the last_used field in saved targets file."""
-        targets, _ = self._load_saved_targets()
-        self._save_targets_file(targets, last_used=name)
+    def _update_last_used_hub(self):
+        """Update last project/folder in hub data."""
+        data = self._load_hubs()
+        idx = self.cmb_hub.SelectedIndex if hasattr(self, 'cmb_hub') else -1
+        if idx >= 0 and idx < len(data.get('hubs', [])):
+            data['last_hub'] = data['hubs'][idx].get('name', '')
+        data['last_project_id'] = self._project_id_text
+        data['last_folder_urn'] = self._folder_urn_text
+        self._save_hubs(data)
 
     # ------------------------------------------------------------------
     # PROPERTIES
@@ -534,6 +610,13 @@ class CloudUploaderWindowV2(forms.WPFWindow):
 
     def on_ids_changed(self, sender, args):
         self._update_run_button()
+
+    def on_id_field_touched(self, sender, args):
+        """Track which ID fields user has interacted with."""
+        try:
+            self._touched_fields.add(sender.Name)
+        except Exception:
+            pass
 
     def _extract_from_acc_url(self, raw_url):
         """
@@ -678,6 +761,14 @@ class CloudUploaderWindowV2(forms.WPFWindow):
         self._report_id_status()
         self._update_run_button()
 
+        # Transition to PARSED state if all IDs are now valid
+        if self._ids_are_valid():
+            self._set_ui_state("parsed")
+            try:
+                self.lbl_parsed_info.Text = "Destination set."
+            except Exception:
+                pass
+
     def on_parse_admin_url(self, sender, args):
         """Parse ACC Admin URL -> fills Account ID."""
         account_id, project_id, folder_urn, err = self._extract_from_acc_url(
@@ -702,6 +793,10 @@ class CloudUploaderWindowV2(forms.WPFWindow):
 
         self._report_id_status()
         self._update_run_button()
+
+        # Check if all IDs valid for state transition
+        if self._ids_are_valid():
+            self._set_ui_state("parsed")
 
     def on_use_active_cloud_model(self, sender, args):
         uidoc = __revit__.ActiveUIDocument
@@ -781,21 +876,42 @@ class CloudUploaderWindowV2(forms.WPFWindow):
         self.btn_clear.IsEnabled = enabled
         self.btn_load_config.IsEnabled = enabled
         self.btn_resume.IsEnabled = False  # Resume always disabled during batch
+        try:
+            self.btn_resume.IsEnabled = False
+        except Exception:
+            pass
 
     def _update_run_button(self):
-        """Enable RUN only when IDs valid and at least one model selected.
-        Also show/hide RESUME button based on valid checkpoint."""
+        """State-aware button update. Context-sensitive based on UI state and data."""
         if self._running:
+            # During batch: disable RUN/RESUME, show Cancel
             self.btn_run.IsEnabled = False
+            self.btn_run.Visibility = Windows.Visibility.Collapsed
             self.btn_resume.IsEnabled = False
             self.btn_resume.Visibility = Windows.Visibility.Collapsed
+            try:
+                self.btn_cancel.IsEnabled = True
+                self.btn_cancel.Visibility = Windows.Visibility.Visible
+            except Exception:
+                pass
             return
+        else:
+            # Not running: show RUN/RESUME, hide Cancel
+            try:
+                self.btn_cancel.IsEnabled = False
+                self.btn_cancel.Visibility = Windows.Visibility.Collapsed
+            except Exception:
+                pass
 
         acct, proj, folder, err = self._validate_ids()
 
+        # Only show error if user has touched the fields
         if err:
-            self.lbl_id_error.Text = err
-            self.lbl_id_error.Visibility = Windows.Visibility.Visible
+            if self._touched_fields:
+                self.lbl_id_error.Text = err
+                self.lbl_id_error.Visibility = Windows.Visibility.Visible
+            else:
+                self.lbl_id_error.Visibility = Windows.Visibility.Collapsed
             self.btn_run.IsEnabled = False
             self.btn_resume.IsEnabled = False
             self.btn_resume.Visibility = Windows.Visibility.Collapsed
@@ -806,6 +922,7 @@ class CloudUploaderWindowV2(forms.WPFWindow):
         count = len(self._selected_models)
         self.btn_run.Content = "RUN ({} model{})".format(count, '' if count == 1 else 's')
         self.btn_run.IsEnabled = count > 0
+        self.btn_run.Visibility = Windows.Visibility.Visible
 
         # Check for valid checkpoint to show/hide Resume button
         try:
@@ -965,10 +1082,16 @@ class CloudUploaderWindowV2(forms.WPFWindow):
             if 'folder_urn' in config:
                 self.txt_folder_urn.Text = config['folder_urn']
 
-            # Load files
+            # Load files (reject paths with traversal sequences)
             added = 0
             if 'files' in config:
-                added = self._add_paths(config['files'])
+                safe_files = []
+                for fp in config['files']:
+                    if '..' in str(fp):
+                        self._log("WARNING: skipping path with '..': {}".format(fp), level="error")
+                    else:
+                        safe_files.append(fp)
+                added = self._add_paths(safe_files)
 
             # Set options
             opts = config.get('options', {})
@@ -985,9 +1108,19 @@ class CloudUploaderWindowV2(forms.WPFWindow):
 
             # Load memory warning thresholds (optional top-level keys)
             if 'max_files_before_warning' in config:
-                self._max_files_before_warning = int(config['max_files_before_warning'])
+                try:
+                    val = int(config['max_files_before_warning'])
+                    if 1 <= val <= 100:
+                        self._max_files_before_warning = val
+                except (ValueError, TypeError):
+                    pass
             if 'max_memory_gb' in config:
-                self._max_memory_gb = float(config['max_memory_gb'])
+                try:
+                    val = float(config['max_memory_gb'])
+                    if 1.0 <= val <= 64.0:
+                        self._max_memory_gb = val
+                except (ValueError, TypeError):
+                    pass
 
             self._log("Loaded config: {} file(s) added from {}".format(added, config_path))
         except Exception as ex:
@@ -1127,8 +1260,292 @@ class CloudUploaderWindowV2(forms.WPFWindow):
         self._do_events()
 
     # ------------------------------------------------------------------
+    # PARALLEL UPLOAD ORCHESTRATION
+    # ------------------------------------------------------------------
+
+    def _detect_safe_instance_count(self):
+        """Check available RAM and recommend max parallel instances."""
+        try:
+            from System.Diagnostics import PerformanceCounter
+            pc = PerformanceCounter("Memory", "Available MBytes")
+            available_gb = pc.NextValue() / 1024.0
+            safe = min(int(available_gb / 2.0), 4)
+            return max(safe, 1)
+        except Exception:
+            return 2
+
+    def _get_parallel_dir(self):
+        """Return directory for parallel batch configs and progress files."""
+        temp_root = os.environ.get('TEMP') or os.environ.get('TMP') or os.getcwd()
+        d = os.path.join(temp_root, "CloudUploader", "parallel")
+        if not os.path.isdir(d):
+            os.makedirs(d)
+        return d
+
+    def _run_parallel(self, models, acct_guid, proj_guid, folder_urn,
+                      enable_worksharing, close_after, optimize_worksets, num_instances):
+        """Split files across N instances and run in parallel.
+        NOTE: Currently disabled. pyrevit run has a known bug (GitHub #661)
+        where journal replay quits Revit before script executes.
+        This method is unreachable while cmb_parallel is locked to 1.
+        """
+        self._log("Parallel uploads not yet available.", prefix="", level="error")
+        return
+        # Dead code below - kept for future reference
+        from System.Diagnostics import Process as SysProcess, ProcessStartInfo
+        from System.Windows.Threading import DispatcherTimer
+        from System import TimeSpan
+
+        # One-time licensing warning
+        if not getattr(self, '_license_warned', False):
+            forms.alert(
+                "You are about to launch {} Revit instances.\n\n"
+                "Multiple simultaneous Revit instances may exceed your "
+                "license terms. Proceed at your own discretion.".format(num_instances),
+                title="Parallel Uploads"
+            )
+            self._license_warned = True
+
+        parallel_dir = self._get_parallel_dir()
+
+        # Clean old progress files
+        for fname in os.listdir(parallel_dir):
+            if fname.startswith("progress_") or fname.startswith("batch_") or fname == ".shutdown":
+                try:
+                    fpath = os.path.join(parallel_dir, fname)
+                    # Overwrite with empty to "clear" (no delete per rules)
+                    with io.open(fpath, 'w', encoding='utf-8') as f:
+                        f.write(u"")
+                except Exception:
+                    pass
+
+        # Split files into batches
+        # Batch 0 = current Revit window (sequential)
+        # Batches 1..N-1 = spawned instances
+        batches = [[] for _ in range(num_instances)]
+        for i, model in enumerate(models):
+            batches[i % num_instances].append(model)
+
+        # Write batch configs for spawned instances (1..N-1)
+        worker_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "upload_worker.py"
+        )
+        self._parallel_procs = []
+        self._parallel_batch_count = num_instances
+        self._parallel_all_models = models
+        self._parallel_dir = parallel_dir
+
+        for batch_idx in range(1, num_instances):
+            config_data = {
+                'batch_index': batch_idx,
+                'account_id': str(acct_guid),
+                'project_id': str(proj_guid),
+                'folder_urn': folder_urn,
+                'enable_worksharing': enable_worksharing,
+                'optimize_worksets': optimize_worksets,
+                'files': [m.full_path for m in batches[batch_idx]]
+            }
+            config_path = os.path.join(parallel_dir, "batch_{}.json".format(batch_idx))
+            with io.open(config_path, 'w', encoding='utf-8') as f:
+                f.write(json.dumps(config_data, indent=2, ensure_ascii=False))
+
+            # Spawn Revit instance
+            psi = ProcessStartInfo()
+            psi.FileName = "pyrevit"
+            psi.Arguments = 'run "{}" "{}" --revit={}'.format(
+                worker_path, config_path, app.VersionNumber)
+            psi.UseShellExecute = False
+            psi.CreateNoWindow = False
+            proc = SysProcess.Start(psi)
+            self._parallel_procs.append(proc)
+            self._log("Launched worker {} (PID {}) with {} files".format(
+                batch_idx, proc.Id, len(batches[batch_idx])))
+
+        # Start progress polling timer
+        self._parallel_timer = DispatcherTimer()
+        self._parallel_timer.Interval = TimeSpan.FromSeconds(3)
+        self._parallel_timer.Tick += self._poll_parallel_progress
+        self._parallel_timer.Start()
+
+        # Process batch 0 in current Revit window (sequential)
+        self._log("")
+        self._log("Processing {} files in current window (batch 0)...".format(
+            len(batches[0])))
+        batch_settings = {
+            'enable_worksharing': enable_worksharing,
+            'close_after': close_after,
+            'optimize_worksets': optimize_worksets,
+            'quiet_mode': self._quiet
+        }
+
+        for idx, model_item in enumerate(batches[0]):
+            self._log("")
+            self._log("[batch 0: {}/{}] {}".format(
+                idx + 1, len(batches[0]), model_item.file_name),
+                prefix="", level="summary")
+
+            result = self._process_one(
+                model_item, acct_guid, proj_guid, folder_urn,
+                enable_worksharing, close_after, optimize_worksets
+            )
+
+            # Save checkpoint for batch 0
+            self._completed_files_dict[model_item.full_path] = {
+                'result': result,
+                'timestamp': self._timestamp(),
+                'message': model_item.status
+            }
+
+        self._log("")
+        self._log("Batch 0 (current window) complete. Waiting for workers...")
+
+    def _poll_parallel_progress(self, sender, args):
+        """Called by DispatcherTimer every 3 seconds. Reads worker progress files."""
+        parallel_dir = self._parallel_dir
+        all_finished = True
+        total_done = 0
+        total_errors = 0
+        total_files = len(self._parallel_all_models)
+
+        # Count batch 0 (already completed in current window)
+        for info in self._completed_files_dict.values():
+            if info.get('result') == 'done':
+                total_done += 1
+            elif info.get('result') == 'error':
+                total_errors += 1
+
+        # Read progress from each spawned worker
+        for batch_idx in range(1, self._parallel_batch_count):
+            progress_path = os.path.join(parallel_dir, "progress_{}.json".format(batch_idx))
+            if not os.path.exists(progress_path):
+                all_finished = False
+                continue
+            try:
+                with io.open(progress_path, 'r', encoding='utf-8') as f:
+                    content = f.read()
+                if not content.strip():
+                    all_finished = False
+                    continue
+                progress = json.loads(content)
+                status = progress.get('status', 'running')
+                total_done += progress.get('done_count', 0)
+                total_errors += progress.get('error_count', 0)
+
+                if status not in ('finished', 'crashed', 'cancelled'):
+                    all_finished = False
+
+                # Update model statuses in ListView
+                for entry in progress.get('completed', []):
+                    for m in self._parallel_all_models:
+                        if m.full_path == entry.get('file', ''):
+                            r = entry.get('result', 'done')
+                            if r == 'done':
+                                m.status = ModelItem.STATUS_DONE
+                            elif r == 'skipped':
+                                m.status = ModelItem.STATUS_SKIPPED
+                for entry in progress.get('errors', []):
+                    for m in self._parallel_all_models:
+                        if m.full_path == entry.get('file', ''):
+                            m.status = ModelItem.STATUS_ERROR
+            except Exception:
+                all_finished = False
+
+        # Update progress bar
+        processed = total_done + total_errors
+        if total_files > 0:
+            self.pb_main.Value = int((float(processed) / total_files) * 100)
+
+        # Also check if spawned processes have exited
+        for proc in self._parallel_procs:
+            if not proc.HasExited:
+                all_finished = False
+
+        if all_finished:
+            self._stop_parallel()
+            self._log_separator()
+            self._log("ALL PARALLEL BATCHES COMPLETE - {} done, {} errors out of {} total".format(
+                total_done, total_errors, total_files), prefix="", level="summary")
+            self._log("Finished. Log file: {}".format(self._log_file_path),
+                       prefix="", level="summary")
+            self._running = False
+            self._stop_watchdog()
+            self._set_edit_buttons_enabled(True)
+            self._update_run_button()
+            self._refresh_list()
+            self._close_log_handle()
+
+    def _stop_parallel(self):
+        """Stop the polling timer. Create shutdown sentinel if workers still running."""
+        if hasattr(self, '_parallel_timer') and self._parallel_timer:
+            self._parallel_timer.Stop()
+            self._parallel_timer = None
+
+        # Signal workers to stop (if still running)
+        if hasattr(self, '_parallel_dir') and self._parallel_dir:
+            sentinel = os.path.join(self._parallel_dir, ".shutdown")
+            if not os.path.exists(sentinel):
+                try:
+                    with io.open(sentinel, 'w', encoding='utf-8') as f:
+                        f.write(u"cancel")
+                except Exception:
+                    pass
+
+    def on_option_changed(self, sender, args):
+        """Update options badge when any option changes."""
+        self._count_changed_options()
+
+    def _count_changed_options(self):
+        """Count non-default options, update expander header."""
+        count = 0
+        try:
+            if bool(self.chk_close_after.IsChecked or False) != True:
+                count += 1
+            if bool(self.chk_optimize_worksets.IsChecked or False) != True:
+                count += 1
+            if bool(self.chk_enable_worksharing.IsChecked or False) != False:
+                count += 1
+            if bool(self.chk_quiet_mode.IsChecked or False) != False:
+                count += 1
+            idx = self.cmb_parallel.SelectedIndex
+            if idx > 0:
+                count += 1
+        except Exception:
+            pass
+        # Options are always visible now, no badge needed
+        pass
+
+    # ------------------------------------------------------------------
+    # DIALOG SUPPRESSION
+    # ------------------------------------------------------------------
+
+    def _suppress_dialog(self, sender, args):
+        """Auto-dismiss Revit dialogs during batch operations.
+        Handles both regular dialogs and TaskDialogs (warnings).
+        Logs warning details to the batch log for review."""
+        try:
+            dialog_id = args.DialogId
+            # TaskDialogShowingEventArgs has a Message property
+            if hasattr(args, 'Message'):
+                msg = str(args.Message) if args.Message else ""
+                self._log("  (Revit warning suppressed: {})".format(
+                    msg[:80] if msg else dialog_id))
+            else:
+                self._log("  (Auto-dismissed Revit dialog: {})".format(dialog_id))
+            args.OverrideResult(1)  # 1 = OK for most dialogs
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
     # CORE PROCESSING
     # ------------------------------------------------------------------
+
+    def on_cancel(self, sender, args):
+        """Cancel remaining uploads. Current file finishes, rest are skipped."""
+        self._cancel_requested = True
+        self._log("Cancel requested. Finishing current file...")
+        # For parallel mode, create shutdown sentinel
+        if hasattr(self, '_parallel_dir') and self._parallel_dir:
+            self._stop_parallel()
 
     def on_run(self, sender, args):
         """Main entry point for batch processing."""
@@ -1164,13 +1581,20 @@ class CloudUploaderWindowV2(forms.WPFWindow):
         if not confirm:
             return
 
-        # Update last-used saved target
-        if self.cmb_targets.SelectedIndex > 0:
-            selected_name = self.cmb_targets.Items[self.cmb_targets.SelectedIndex]
-            if selected_name:
-                self._update_last_used(str(selected_name))
+        # Update last-used hub
+        self._update_last_used_hub()
 
         self._running = True
+        self._cancel_requested = False
+        self._set_ui_state("running")
+        try:
+            self.lbl_dest_summary_running.Text = "Uploading to: {} > {} > {}".format(
+                self._account_id_text[:8] + "...",
+                self._project_id_text[:8] + "...",
+                self._folder_urn_text[-20:]
+            )
+        except Exception:
+            pass
         self._quiet = bool(self.chk_quiet_mode.IsChecked or False)
         self._memory_warning_issued = False
         self._completed_files_dict = {}
@@ -1178,18 +1602,43 @@ class CloudUploaderWindowV2(forms.WPFWindow):
         self._update_run_button()
         self._set_edit_buttons_enabled(False)
 
+        # Check parallel mode
+        num_parallel = 1
+        try:
+            sel = self.cmb_parallel.SelectedIndex
+            if sel >= 0:
+                num_parallel = int(self.cmb_parallel.Items[sel].Content)
+        except Exception:
+            num_parallel = 1
+
+        enable_worksharing = bool(self.chk_enable_worksharing.IsChecked or False)
+        close_after        = bool(self.chk_close_after.IsChecked or False)
+        optimize_worksets  = bool(self.chk_optimize_worksets.IsChecked or False)
+
+        if num_parallel > 1:
+            # Parallel mode: spawn N-1 workers, process batch 0 locally
+            uiapp.DialogBoxShowing += self._suppress_dialog
+            self._log_separator()
+            self._log("Starting PARALLEL batch upload -- {} models across {} instances".format(
+                len(models_to_process), num_parallel), prefix="", level="summary")
+            self._run_parallel(
+                models_to_process, acct_guid, proj_guid, folder_urn,
+                enable_worksharing, close_after, optimize_worksets, num_parallel
+            )
+            return  # Parallel mode handles its own cleanup via timer
+
+        # Sequential mode (parallel=1): existing behavior
+        # Suppress Revit dialogs during batch
+        uiapp.DialogBoxShowing += self._suppress_dialog
+
         try:
             self._log_separator()
             self._log("Starting batch upload -- {} models".format(
                 len(models_to_process)), prefix="", level="summary")
 
-            enable_worksharing = bool(self.chk_enable_worksharing.IsChecked or False)
-            close_after        = bool(self.chk_close_after.IsChecked or False)
-            optimize_worksets  = bool(self.chk_optimize_worksets.IsChecked or False)
-
-            self._log("Account ID: {}".format(self._account_id_text), prefix="")
-            self._log("Project ID: {}".format(self._project_id_text), prefix="")
-            self._log("Folder URN: {}".format(folder_urn), prefix="")
+            self._log("Account ID: {}...".format(self._account_id_text[:8]), prefix="")
+            self._log("Project ID: {}...".format(self._project_id_text[:8]), prefix="")
+            self._log("Folder URN: ...{}".format(folder_urn[-20:] if len(folder_urn) > 20 else folder_urn), prefix="")
             self._log("Enable worksharing: {}".format(enable_worksharing), prefix="")
             self._log("Close after upload: {}".format(close_after), prefix="")
             self._log("Optimize worksets: {}".format(optimize_worksets), prefix="")
@@ -1208,6 +1657,11 @@ class CloudUploaderWindowV2(forms.WPFWindow):
             skip_count    = 0
 
             for idx, model_item in enumerate(models_to_process):
+                # Check for cancel
+                if getattr(self, '_cancel_requested', False):
+                    self._log("Upload cancelled by user.", prefix="", level="summary")
+                    break
+
                 self._set_progress(idx, len(models_to_process))
                 self._log("")
                 self._log("[{}/{}] {}".format(
@@ -1258,7 +1712,9 @@ class CloudUploaderWindowV2(forms.WPFWindow):
         except Exception as ex:
             self._log_exception("CRITICAL: Unhandled batch error", ex)
         finally:
+            uiapp.DialogBoxShowing -= self._suppress_dialog
             self._running = False
+            self._set_ui_state("ready")
             self._quiet = False
             self._stop_watchdog()
             self._set_edit_buttons_enabled(True)
@@ -1343,6 +1799,9 @@ class CloudUploaderWindowV2(forms.WPFWindow):
         self._update_run_button()
         self._set_edit_buttons_enabled(False)
 
+        # Suppress Revit dialogs during batch
+        uiapp.DialogBoxShowing += self._suppress_dialog
+
         try:
             enable_worksharing = bool(self.chk_enable_worksharing.IsChecked or False)
             close_after        = bool(self.chk_close_after.IsChecked or False)
@@ -1366,6 +1825,11 @@ class CloudUploaderWindowV2(forms.WPFWindow):
             skip_count    = prev_skip
 
             for idx, model_item in enumerate(models_to_process):
+                # Check for cancel
+                if getattr(self, '_cancel_requested', False):
+                    self._log("Upload cancelled by user.", prefix="", level="summary")
+                    break
+
                 self._set_progress(prev_total + idx, len(all_models))
                 self._log("")
                 self._log("[{}/{}] {}".format(
@@ -1417,7 +1881,9 @@ class CloudUploaderWindowV2(forms.WPFWindow):
         except Exception as ex:
             self._log_exception("CRITICAL: Unhandled batch error", ex)
         finally:
+            uiapp.DialogBoxShowing -= self._suppress_dialog
             self._running = False
+            self._set_ui_state("ready")
             self._quiet = False
             self._stop_watchdog()
             self._set_edit_buttons_enabled(True)

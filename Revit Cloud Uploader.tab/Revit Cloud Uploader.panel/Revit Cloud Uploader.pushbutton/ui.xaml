@@ -5,29 +5,19 @@
     WindowStartupLocation="CenterScreen"
     ShowInTaskbar="False"
     ResizeMode="CanResize">
-    <!--
-        Width/Height/MinWidth/MinHeight intentionally omitted from XAML.
-        IronPython 2.7 ignores Window sizing set in XAML.
-        Dimensions are set in Python __init__ via self.Width / self.Height.
-    -->
 
     <Window.Resources>
-        <!--
-            Color palette for the Revit Cloud Uploader UI.
-            Using DynamicResource throughout so IronPython resolves lazily
-            (StaticResource resolves at XAML parse time, before Python merges
-            or injects resources - DynamicResource is safer in IronPython).
-        -->
         <SolidColorBrush x:Key="BluePrimary"      Color="#0066CC"/>
-        <SolidColorBrush x:Key="BlueHover"         Color="#0055AA"/>
-        <SolidColorBrush x:Key="TextPrimary"       Color="#2C3E50"/>
-        <SolidColorBrush x:Key="TextSecondary"     Color="#7F8C8D"/>
-        <SolidColorBrush x:Key="BorderDefault"     Color="#BDC3C7"/>
-        <SolidColorBrush x:Key="BackgroundLight"   Color="#ECF0F1"/>
-        <SolidColorBrush x:Key="BackgroundWhite"   Color="#FFFFFF"/>
-        <SolidColorBrush x:Key="TextLog"           Color="#2C3E50"/>
+        <SolidColorBrush x:Key="BlueHover"        Color="#0055AA"/>
+        <SolidColorBrush x:Key="TextPrimary"      Color="#2C3E50"/>
+        <SolidColorBrush x:Key="TextSecondary"    Color="#7F8C8D"/>
+        <SolidColorBrush x:Key="BorderDefault"    Color="#BDC3C7"/>
+        <SolidColorBrush x:Key="BorderSubtle"     Color="#E5E5E0"/>
+        <SolidColorBrush x:Key="BackgroundLight"  Color="#ECF0F1"/>
+        <SolidColorBrush x:Key="BackgroundOption" Color="#FAFAF8"/>
+        <SolidColorBrush x:Key="BackgroundWhite"  Color="#FFFFFF"/>
+        <SolidColorBrush x:Key="TextLog"          Color="#2C3E50"/>
 
-        <!-- Section Header label -->
         <Style x:Key="SectionHeader" TargetType="TextBlock">
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="FontSize" Value="11"/>
@@ -35,40 +25,38 @@
             <Setter Property="Margin" Value="0,10,0,4"/>
         </Style>
 
-        <!-- Label left of ID fields -->
         <Style x:Key="FieldLabel" TargetType="TextBlock">
             <Setter Property="FontSize" Value="11"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="Width" Value="90"/>
+            <Setter Property="Width" Value="70"/>
             <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
         </Style>
 
-        <!-- Monospace text box for ACC IDs / URNs -->
         <Style x:Key="InputBox" TargetType="TextBox">
-            <Setter Property="Height" Value="26"/>
+            <Setter Property="Height" Value="24"/>
             <Setter Property="Padding" Value="4,2"/>
             <Setter Property="FontSize" Value="11"/>
             <Setter Property="FontFamily" Value="Consolas"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="BorderBrush" Value="{DynamicResource BorderDefault}"/>
             <Setter Property="Background" Value="{DynamicResource BackgroundWhite}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
         </Style>
 
-        <!-- Small action buttons -->
         <Style x:Key="ActionBtn" TargetType="Button">
-            <Setter Property="Height" Value="26"/>
+            <Setter Property="Height" Value="24"/>
             <Setter Property="Padding" Value="10,0"/>
             <Setter Property="FontSize" Value="11"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Background" Value="{DynamicResource BackgroundLight}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource BorderDefault}"/>
             <Setter Property="BorderThickness" Value="1"/>
         </Style>
 
-        <!-- Primary RUN button -->
         <Style x:Key="RunBtn" TargetType="Button">
-            <Setter Property="Height" Value="34"/>
-            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Background" Value="{DynamicResource BluePrimary}"/>
@@ -78,129 +66,138 @@
         </Style>
     </Window.Resources>
 
-    <Grid Margin="16">
+    <Grid Margin="14">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>  <!-- Destination -->
-            <RowDefinition Height="Auto"/>  <!-- Models header -->
-            <RowDefinition Height="*"/>     <!-- Models list -->
-            <RowDefinition Height="Auto"/>  <!-- List buttons -->
-            <RowDefinition Height="Auto"/>  <!-- Options -->
-            <RowDefinition Height="Auto"/>  <!-- Separator -->
-            <RowDefinition Height="Auto"/>  <!-- Run + Config buttons -->
-            <RowDefinition Height="Auto"/>  <!-- Progress header -->
-            <RowDefinition Height="120"/>   <!-- Progress log -->
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*" MinHeight="260"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="80"/>
         </Grid.RowDefinitions>
 
-        <!-- DESTINATION SECTION -->
+        <!-- DESTINATION -->
         <StackPanel Grid.Row="0">
             <TextBlock Text="DESTINATION" Style="{DynamicResource SectionHeader}"/>
-            <Border BorderBrush="{DynamicResource BorderDefault}" BorderThickness="1"
-                    Padding="10,8" CornerRadius="3">
-                <StackPanel>
+            <Border BorderBrush="{DynamicResource BorderDefault}"
+                    BorderThickness="1" CornerRadius="3"
+                    Background="{DynamicResource BackgroundWhite}">
+                <StackPanel Margin="10,8">
 
-                    <!-- Saved Targets row -->
-                    <DockPanel Margin="0,2">
-                        <Button x:Name="btn_delete_target"
-                                Content="Delete"
+                    <!-- STATE: SETUP -->
+                    <StackPanel x:Name="pnl_url_setup" Visibility="Collapsed">
+                        <TextBlock Text="Paste ACC URLs to get started:"
+                                   FontSize="11" Foreground="{DynamicResource TextPrimary}"
+                                   Margin="0,0,0,6"/>
+                        <DockPanel Margin="0,2">
+                            <TextBlock Text="Admin URL" Style="{DynamicResource FieldLabel}"/>
+                            <Button x:Name="btn_parse_admin_url" Content="Parse"
+                                    Style="{DynamicResource ActionBtn}" Width="60"
+                                    DockPanel.Dock="Right" Margin="6,0,0,0"
+                                    Click="on_parse_admin_url"/>
+                            <TextBox x:Name="txt_admin_url" Style="{DynamicResource InputBox}"
+                                     ToolTip="Paste URL from ACC Account Admin to fill Account ID."/>
+                        </DockPanel>
+                        <DockPanel Margin="0,4,0,0">
+                            <TextBlock Text="Folder URL" Style="{DynamicResource FieldLabel}"/>
+                            <Button x:Name="btn_parse_folder_url" Content="Parse"
+                                    Style="{DynamicResource ActionBtn}" Width="60"
+                                    DockPanel.Dock="Right" Margin="6,0,0,0"
+                                    Click="on_parse_folder_url"/>
+                            <TextBox x:Name="txt_folder_url" Style="{DynamicResource InputBox}"
+                                     ToolTip="Paste URL from ACC Docs while viewing target folder."/>
+                        </DockPanel>
+                        <Button x:Name="btn_use_active_cloud" Content="Use active cloud model"
                                 Style="{DynamicResource ActionBtn}"
-                                Width="55"
-                                DockPanel.Dock="Right"
-                                Margin="6,0,0,0"
-                                IsEnabled="False"
-                                Click="on_delete_target"
-                                ToolTip="Remove selected target from saved list."/>
-                        <Button x:Name="btn_save_target"
-                                Content="Save"
-                                Style="{DynamicResource ActionBtn}"
-                                Width="50"
-                                DockPanel.Dock="Right"
-                                Margin="6,0,0,0"
-                                Click="on_save_target"
-                                ToolTip="Save current Account ID, Project ID, and Folder URN as a named target."/>
-                        <ComboBox x:Name="cmb_targets"
-                                  Height="26" FontSize="11"
-                                  SelectionChanged="on_saved_target_selected"
-                                  ToolTip="Select a saved ACC destination to auto-fill IDs below."/>
-                    </DockPanel>
-
-                    <!-- URL parsing panel (hidden when saved target selected) -->
-                    <StackPanel x:Name="pnl_url_parsing" Margin="0,6,0,0">
-                            <!-- Folder URL row -->
-                            <DockPanel Margin="0,2">
-                                <TextBlock Text="Folder URL" Style="{DynamicResource FieldLabel}"/>
-                                <Button Content="Parse"
-                                        Style="{DynamicResource ActionBtn}"
-                                        Width="70"
-                                        DockPanel.Dock="Right"
-                                        Margin="6,0,0,0"
-                                        Click="on_parse_folder_url"/>
-                                <TextBox x:Name="txt_folder_url"
-                                         Style="{DynamicResource InputBox}"
-                                         ToolTip="Paste the URL from your browser while viewing the target folder in ACC Docs."/>
-                            </DockPanel>
-                            <TextBlock Text="  Paste URL from ACC Docs folder view - fills Project ID + Folder URN"
-                                       FontSize="9" Foreground="{DynamicResource TextSecondary}"
-                                       Margin="90,0,0,2"/>
-
-                            <!-- Admin URL row -->
-                            <DockPanel Margin="0,4">
-                                <TextBlock Text="Admin URL" Style="{DynamicResource FieldLabel}"/>
-                                <Button Content="Parse"
-                                        Style="{DynamicResource ActionBtn}"
-                                        Width="70"
-                                        DockPanel.Dock="Right"
-                                        Margin="6,0,0,0"
-                                        Click="on_parse_admin_url"/>
-                                <TextBox x:Name="txt_admin_url"
-                                         Style="{DynamicResource InputBox}"
-                                         ToolTip="Paste the URL from ACC Account Admin to fill Account ID."/>
-                            </DockPanel>
-                            <TextBlock Text="  Paste URL from ACC Account Admin - fills Account ID"
-                                       FontSize="9" Foreground="{DynamicResource TextSecondary}"
-                                       Margin="90,0,0,2"/>
-
-                            <!-- Use Active Cloud Model -->
-                            <DockPanel Margin="0,4">
-                                <TextBlock Text="" Style="{DynamicResource FieldLabel}"/>
-                                <Button x:Name="btn_use_active_cloud"
-                                        Content="Use Active Cloud Model"
-                                        Style="{DynamicResource ActionBtn}"
-                                        Click="on_use_active_cloud_model"
-                                        ToolTip="Fill all three fields from any cloud model currently open in Revit."
-                                        HorizontalAlignment="Left"/>
-                            </DockPanel>
+                                Click="on_use_active_cloud_model" HorizontalAlignment="Left"
+                                Margin="0,6,0,0"
+                                ToolTip="Fill all fields from any cloud model currently open in Revit."/>
                     </StackPanel>
 
-                    <!-- ID fields (always visible) -->
-                    <DockPanel Margin="0,6,0,2">
-                        <TextBlock Text="Account ID" Style="{DynamicResource FieldLabel}"/>
-                        <TextBox x:Name="txt_account_id"
-                                 Style="{DynamicResource InputBox}"
-                                 ToolTip="ACC account GUID. Use URL parsing or Active Cloud Model to fill automatically."
-                                 TextChanged="on_ids_changed"/>
+                    <!-- STATE: PARSED (save prompt is in shared ID fields below) -->
+                    <StackPanel x:Name="pnl_parsed_confirm" Visibility="Collapsed">
+                        <TextBlock x:Name="lbl_parsed_info" Text="Destination set. Save this hub below or skip to continue."
+                                   FontSize="11" Foreground="{DynamicResource TextPrimary}"
+                                   FontWeight="SemiBold" Margin="0,0,0,2"/>
+                    </StackPanel>
+
+                    <!-- STATE: READY - collapsed summary -->
+                    <DockPanel x:Name="pnl_dest_summary_ready" Visibility="Collapsed">
+                        <Button x:Name="btn_change_dest" Content="Change"
+                                Style="{DynamicResource ActionBtn}" Width="60"
+                                DockPanel.Dock="Right" Margin="6,0,0,0"
+                                Click="on_change_dest"/>
+                        <TextBlock x:Name="lbl_dest_summary_ready" Text=""
+                                   FontSize="12" Foreground="{DynamicResource TextPrimary}"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"/>
                     </DockPanel>
 
-                    <DockPanel Margin="0,4">
-                        <TextBlock Text="Project ID" Style="{DynamicResource FieldLabel}"/>
-                        <TextBox x:Name="txt_project_id"
-                                 Style="{DynamicResource InputBox}"
-                                 ToolTip="Filled automatically from ACC folder URL or Active Cloud Model."
-                                 TextChanged="on_ids_changed"/>
-                    </DockPanel>
+                    <!-- STATE: READY_EDIT - hub dropdown only -->
+                    <StackPanel x:Name="pnl_dest_edit_ready" Visibility="Collapsed">
+                        <DockPanel Margin="0,0,0,4">
+                            <TextBlock Text="Hub" Style="{DynamicResource FieldLabel}"/>
+                            <Button x:Name="btn_add_hub" Content="+ Add hub"
+                                    Style="{DynamicResource ActionBtn}" Width="80"
+                                    DockPanel.Dock="Right" Margin="6,0,0,0"
+                                    Click="on_add_hub"/>
+                            <ComboBox x:Name="cmb_hub" Height="24" FontSize="11"
+                                      SelectionChanged="on_hub_selected"
+                                      ToolTip="Select a saved hub destination."/>
+                        </DockPanel>
+                    </StackPanel>
 
-                    <DockPanel Margin="0,4">
-                        <TextBlock Text="Folder URN" Style="{DynamicResource FieldLabel}"/>
-                        <TextBox x:Name="txt_folder_urn"
-                                 Style="{DynamicResource InputBox}"
-                                 ToolTip="Format: urn:adsk.wipprod:fs.folder:co.XXXX"
-                                 TextChanged="on_ids_changed"/>
-                    </DockPanel>
+                    <!-- STATE: RUNNING -->
+                    <TextBlock x:Name="lbl_dest_summary_running" Text=""
+                               FontSize="11" Foreground="{DynamicResource TextPrimary}"
+                               Visibility="Collapsed"/>
 
-                    <TextBlock x:Name="lbl_id_error"
-                               FontSize="10" Foreground="Red"
-                               Margin="0,4,0,0" Visibility="Collapsed"
-                               TextWrapping="Wrap"/>
+                    <!-- SHARED ID FIELDS (accessible in all states) -->
+                    <Expander x:Name="exp_id_fields" Header="Input manually"
+                              Margin="0,6,0,0" IsExpanded="False" FontSize="11">
+                        <StackPanel Margin="0,6,0,0">
+                            <DockPanel Margin="0,0,0,4">
+                                <TextBlock Text="Account ID" Style="{DynamicResource FieldLabel}"/>
+                                <TextBox x:Name="txt_account_id" Style="{DynamicResource InputBox}"
+                                         TextChanged="on_ids_changed"
+                                         GotFocus="on_id_field_touched"
+                                         ToolTip="ACC account GUID."/>
+                            </DockPanel>
+                            <DockPanel Margin="0,0,0,4">
+                                <TextBlock Text="Project ID" Style="{DynamicResource FieldLabel}"/>
+                                <TextBox x:Name="txt_project_id" Style="{DynamicResource InputBox}"
+                                         TextChanged="on_ids_changed"
+                                         GotFocus="on_id_field_touched"
+                                         ToolTip="Project ID from ACC."/>
+                            </DockPanel>
+                            <DockPanel Margin="0,0,0,4">
+                                <TextBlock Text="Folder URN" Style="{DynamicResource FieldLabel}"/>
+                                <TextBox x:Name="txt_folder_urn" Style="{DynamicResource InputBox}"
+                                         TextChanged="on_ids_changed"
+                                         GotFocus="on_id_field_touched"
+                                         ToolTip="Format: urn:adsk.wipprod:fs.folder:co.XXXX"/>
+                            </DockPanel>
+                            <!-- Save hub prompt (visible only in PARSED state) -->
+                            <DockPanel x:Name="pnl_save_buttons" Margin="0,4,0,0"
+                                       Visibility="Collapsed">
+                                <TextBlock Text="Save hub:" Style="{DynamicResource FieldLabel}"/>
+                                <Button x:Name="btn_skip_save" Content="Skip"
+                                        Style="{DynamicResource ActionBtn}" Width="50"
+                                        DockPanel.Dock="Right" Margin="6,0,0,0"
+                                        Click="on_skip_save"/>
+                                <Button x:Name="btn_save_hub" Content="Save"
+                                        Style="{DynamicResource ActionBtn}" Width="50"
+                                        DockPanel.Dock="Right" Margin="6,0,0,0"
+                                        Click="on_save_hub"/>
+                                <TextBox x:Name="txt_hub_name" Style="{DynamicResource InputBox}"
+                                         ToolTip="Name this hub (e.g. company name)."/>
+                            </DockPanel>
+                        </StackPanel>
+                    </Expander>
 
+                    <!-- Validation error -->
+                    <TextBlock x:Name="lbl_id_error" FontSize="10" Foreground="Red"
+                               Margin="0,6,0,0" Visibility="Collapsed" TextWrapping="Wrap"/>
                 </StackPanel>
             </Border>
         </StackPanel>
@@ -208,138 +205,158 @@
         <!-- MODELS HEADER -->
         <DockPanel Grid.Row="1" Margin="0,10,0,4">
             <TextBlock Text="MODELS" Style="{DynamicResource SectionHeader}" Margin="0"/>
-            <TextBlock x:Name="lbl_model_count"
-                       Text="(0 selected)"
-                       FontSize="10"
-                       Foreground="{DynamicResource TextSecondary}"
-                       VerticalAlignment="Bottom" Margin="6,0,0,1"/>
+            <TextBlock x:Name="lbl_model_count" Text="(0 selected)"
+                       FontSize="10" Foreground="{DynamicResource TextSecondary}"
+                       HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                       Margin="6,0,0,1"/>
         </DockPanel>
 
-        <!-- MODELS LIST -->
-        <Border Grid.Row="2" MinHeight="120"
-                BorderBrush="{DynamicResource BorderDefault}"
-                BorderThickness="1" CornerRadius="3">
-            <ListView x:Name="lst_models"
-                      FontSize="11"
-                      SelectionMode="Extended"
-                      AllowDrop="True"
-                      DragEnter="on_list_drag_enter"
-                      Drop="on_list_drop">
-                <ListView.View>
-                    <GridView>
-                        <GridViewColumn Width="30">
-                            <GridViewColumn.CellTemplate>
-                                <DataTemplate>
-                                    <CheckBox IsChecked="{Binding is_checked}"
-                                              IsEnabled="{Binding is_enabled}"
-                                              Click="on_model_check_changed"/>
-                                </DataTemplate>
-                            </GridViewColumn.CellTemplate>
-                        </GridViewColumn>
-                        <GridViewColumn Header="File Name" Width="180"
-                                        DisplayMemberBinding="{Binding file_name}"/>
-                        <GridViewColumn Header="Version"  Width="55"
-                                        DisplayMemberBinding="{Binding revit_version}"/>
-                        <GridViewColumn Header="Status"   Width="100"
-                                        DisplayMemberBinding="{Binding status}"/>
-                        <GridViewColumn Header="Path"     Width="195"
-                                        DisplayMemberBinding="{Binding short_path}"/>
-                    </GridView>
-                </ListView.View>
-            </ListView>
+        <!-- MODELS + OPTIONS BLOCK -->
+        <Border Grid.Row="2" BorderBrush="{DynamicResource BorderDefault}"
+                BorderThickness="1" CornerRadius="3"
+                Background="{DynamicResource BackgroundWhite}">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <!-- Toolbar -->
+                <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="8,6,8,6">
+                    <Button x:Name="btn_add_files" Content="+ Add Files"
+                            Style="{DynamicResource ActionBtn}"
+                            Click="on_add_files" Margin="0,0,4,0"/>
+                    <Button x:Name="btn_add_folder" Content="+ Add Folder"
+                            Style="{DynamicResource ActionBtn}"
+                            Click="on_add_folder" Margin="0,0,4,0"/>
+                    <Button x:Name="btn_remove" Content="Remove"
+                            Style="{DynamicResource ActionBtn}"
+                            Click="on_remove_selected" Margin="0,0,4,0"/>
+                    <Button x:Name="btn_clear" Content="Clear"
+                            Style="{DynamicResource ActionBtn}"
+                            Click="on_clear_all"/>
+                </StackPanel>
+
+                <!-- File list -->
+                <ListView x:Name="lst_models" Grid.Row="1" FontSize="11"
+                          BorderThickness="0,1,0,0"
+                          BorderBrush="{DynamicResource BorderSubtle}"
+                          SelectionMode="Extended" AllowDrop="True"
+                          DragEnter="on_list_drag_enter" Drop="on_list_drop">
+                    <ListView.View>
+                        <GridView>
+                            <GridViewColumn Width="28">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <CheckBox IsChecked="{Binding is_checked}"
+                                                  IsEnabled="{Binding is_enabled}"
+                                                  Click="on_model_check_changed"/>
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn Header="File Name" Width="180"
+                                            DisplayMemberBinding="{Binding file_name}"/>
+                            <GridViewColumn Header="Version" Width="55"
+                                            DisplayMemberBinding="{Binding revit_version}"/>
+                            <GridViewColumn Header="Size" Width="60"
+                                            DisplayMemberBinding="{Binding size_display}"/>
+                            <GridViewColumn Header="Status" Width="80"
+                                            DisplayMemberBinding="{Binding status}"/>
+                            <GridViewColumn Header="Path" Width="150"
+                                            DisplayMemberBinding="{Binding short_path}"/>
+                        </GridView>
+                    </ListView.View>
+                </ListView>
+
+                <!-- Options footer -->
+                <Border Grid.Row="2" Background="{DynamicResource BackgroundOption}"
+                        BorderBrush="{DynamicResource BorderSubtle}"
+                        BorderThickness="0,1,0,0" Padding="10,8">
+                    <StackPanel>
+                        <TextBlock Text="OPTIONS" FontWeight="SemiBold" FontSize="10"
+                                   Foreground="{DynamicResource TextSecondary}"
+                                   Margin="0,0,0,6"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <CheckBox x:Name="chk_close_after" Grid.Row="0" Grid.Column="0"
+                                      Content="Close model after upload" IsChecked="True"
+                                      FontSize="11" Foreground="{DynamicResource TextPrimary}"
+                                      Margin="0,2" Click="on_option_changed"/>
+                            <CheckBox x:Name="chk_enable_worksharing" Grid.Row="0" Grid.Column="1"
+                                      Content="Enable worksharing on non-workshared"
+                                      FontSize="11" Foreground="{DynamicResource TextPrimary}"
+                                      Margin="0,2" Click="on_option_changed"/>
+                            <CheckBox x:Name="chk_optimize_worksets" Grid.Row="1" Grid.Column="0"
+                                      Content="Optimize workset loading (auto)" IsChecked="True"
+                                      FontSize="11" Foreground="{DynamicResource TextPrimary}"
+                                      Margin="0,2" Click="on_option_changed"
+                                      ToolTip="Same-version: close worksets (faster). Upgrades: open worksets (safer)."/>
+                            <CheckBox x:Name="chk_quiet_mode" Grid.Row="1" Grid.Column="1"
+                                      Content="Quiet mode (errors only)"
+                                      FontSize="11" Foreground="{DynamicResource TextPrimary}"
+                                      Margin="0,2" Click="on_option_changed"/>
+                        </Grid>
+                        <DockPanel Margin="0,6,0,0">
+                            <TextBlock Text="Parallel uploads:" FontSize="11"
+                                       Foreground="{DynamicResource TextPrimary}"
+                                       VerticalAlignment="Center" Width="100"/>
+                            <ComboBox x:Name="cmb_parallel" Width="50" Height="22"
+                                      FontSize="11" SelectedIndex="0"
+                                      IsEnabled="False"
+                                      ToolTip="Coming soon. Requires pyrevit run fix or RevitBatchProcessor integration.">
+                                <ComboBoxItem Content="1"/>
+                            </ComboBox>
+                            <TextBlock Text="(coming soon)" FontSize="10"
+                                       Foreground="{DynamicResource TextSecondary}"
+                                       VerticalAlignment="Center" Margin="8,0,0,0"/>
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
         </Border>
 
-        <!-- LIST BUTTONS -->
-        <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,6,0,0">
-            <Button x:Name="btn_add_files"
-                    Content="Add Files..."
-                    Style="{DynamicResource ActionBtn}"
-                    Click="on_add_files" Margin="0,0,6,0"/>
-            <Button x:Name="btn_add_folder"
-                    Content="Add Folder..."
-                    Style="{DynamicResource ActionBtn}"
-                    Click="on_add_folder" Margin="0,0,6,0"/>
-            <Button x:Name="btn_remove"
-                    Content="Remove Selected"
-                    Style="{DynamicResource ActionBtn}"
-                    Click="on_remove_selected" Margin="0,0,6,0"/>
-            <Button x:Name="btn_clear"
-                    Content="Clear All"
-                    Style="{DynamicResource ActionBtn}"
-                    Click="on_clear_all"/>
-        </StackPanel>
-
-        <!-- OPTIONS -->
-        <StackPanel Grid.Row="4" Margin="0,10,0,0">
-            <TextBlock Text="OPTIONS" Style="{DynamicResource SectionHeader}"/>
-            <CheckBox x:Name="chk_close_after"
-                      Content="Close model after successful upload"
-                      IsChecked="True"
-                      FontSize="11" Foreground="{DynamicResource TextPrimary}"
-                      Margin="0,2"/>
-            <CheckBox x:Name="chk_optimize_worksets"
-                      Content="Optimize workset loading (auto)"
-                      IsChecked="True"
-                      FontSize="11" Foreground="{DynamicResource TextPrimary}"
-                      Margin="0,4"
-                      ToolTip="Same-version files: closes all worksets (faster). Version upgrades: opens all worksets (safer)."/>
-            <CheckBox x:Name="chk_enable_worksharing"
-                      Content="Enable worksharing on non-workshared models before upload"
-                      FontSize="11" Foreground="{DynamicResource TextPrimary}"
-                      Margin="0,4"/>
-            <CheckBox x:Name="chk_quiet_mode"
-                      Content="Quiet mode (errors only in progress log)"
-                      FontSize="11" Foreground="{DynamicResource TextPrimary}"
-                      Margin="0,4"/>
-        </StackPanel>
-
-        <!-- SEPARATOR -->
-        <Separator Grid.Row="5" Margin="0,10"
-                   Background="{DynamicResource BorderDefault}"/>
-
-        <!-- RUN + CONFIG + RESUME BUTTONS -->
-        <DockPanel Grid.Row="6">
-            <Button x:Name="btn_load_config"
-                    Content="Load Config..."
-                    Style="{DynamicResource ActionBtn}"
-                    DockPanel.Dock="Left"
-                    Click="on_load_config"
-                    ToolTip="Load a JSON config file to auto-fill ACC target, file list, and options."
-                    Margin="0,0,8,0"/>
-            <Button x:Name="btn_resume"
-                    Content="RESUME (0 remaining)"
-                    Style="{DynamicResource RunBtn}"
-                    DockPanel.Dock="Left"
-                    IsEnabled="False"
-                    Click="on_resume"
-                    Visibility="Collapsed"
-                    ToolTip="Resume from last checkpoint - skip already-uploaded files."
-                    Margin="0,0,8,0"/>
-            <Button x:Name="btn_run"
-                    Content="RUN (0 models)"
-                    Style="{DynamicResource RunBtn}"
-                    IsEnabled="False"
+        <!-- RUN + CONFIG + CANCEL -->
+        <DockPanel Grid.Row="3" Margin="0,12,0,0">
+            <Button x:Name="btn_load_config" Content="Load Config..."
+                    Style="{DynamicResource ActionBtn}" DockPanel.Dock="Left"
+                    Width="100" Margin="0,0,8,0" Click="on_load_config"
+                    ToolTip="Load a JSON config to auto-fill fields and files."/>
+            <Button x:Name="btn_cancel" Content="Cancel remaining"
+                    Style="{DynamicResource ActionBtn}" DockPanel.Dock="Right"
+                    Width="130" Visibility="Collapsed" Margin="8,0,0,0"
+                    Click="on_cancel" ToolTip="Stop batch after current file."/>
+            <Button x:Name="btn_resume" Content="RESUME (0 remaining)"
+                    Style="{DynamicResource RunBtn}" DockPanel.Dock="Right"
+                    Width="180" IsEnabled="False" Visibility="Collapsed"
+                    Margin="8,0,0,0" Click="on_resume"
+                    ToolTip="Resume from last checkpoint."/>
+            <Button x:Name="btn_run" Content="RUN (0 models)"
+                    Style="{DynamicResource RunBtn}" IsEnabled="False"
                     Click="on_run"/>
         </DockPanel>
 
-        <!-- PROGRESS HEADER -->
-        <DockPanel Grid.Row="7" Margin="0,10,0,4">
+        <!-- PROGRESS -->
+        <DockPanel Grid.Row="4" Margin="0,10,0,4">
             <TextBlock Text="PROGRESS" Style="{DynamicResource SectionHeader}" Margin="0"/>
-            <ProgressBar x:Name="pb_main"
-                         Height="14" Minimum="0" Maximum="100" Value="0"
-                         Margin="10,0,0,0" VerticalAlignment="Center"/>
+            <ProgressBar x:Name="pb_main" Height="12" Minimum="0" Maximum="100"
+                         Value="0" Margin="10,0,0,0" VerticalAlignment="Center"/>
         </DockPanel>
 
-        <!-- PROGRESS LOG -->
-        <Border Grid.Row="8"
-                BorderBrush="{DynamicResource BorderDefault}"
-                BorderThickness="1" CornerRadius="3">
+        <Border Grid.Row="5" BorderBrush="{DynamicResource BorderDefault}"
+                BorderThickness="1" CornerRadius="3"
+                Background="{DynamicResource BackgroundWhite}">
             <ScrollViewer x:Name="scroll_log" VerticalScrollBarVisibility="Auto">
-                <TextBlock x:Name="txt_log"
-                           FontFamily="Consolas" FontSize="10"
+                <TextBlock x:Name="txt_log" FontFamily="Consolas" FontSize="10"
                            Padding="6" TextWrapping="Wrap"
-                           Foreground="{DynamicResource TextLog}"
-                           Text="Ready."/>
+                           Foreground="{DynamicResource TextLog}" Text="Ready."/>
             </ScrollViewer>
         </Border>
     </Grid>

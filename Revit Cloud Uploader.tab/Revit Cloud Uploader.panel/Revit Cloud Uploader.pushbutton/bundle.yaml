@@ -1,3 +1,3 @@
-title: Cloud Uploader v2
-tooltip: Batch upload RVT to ACC -- skip links, quiet mode, batch config.
+title: Cloud Uploader
+tooltip: Batch upload RVT to ACC with checkpoint/resume, saved hubs, and auto-workset optimization.
 author: Sanjay Chauhan

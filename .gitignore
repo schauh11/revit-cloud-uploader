@@ -3,6 +3,8 @@
 claude-tasks/
 .claude/
 CLAUDE.md
+commands/
+upload_worker.py
 
 # Python artifacts
 __pycache__/
